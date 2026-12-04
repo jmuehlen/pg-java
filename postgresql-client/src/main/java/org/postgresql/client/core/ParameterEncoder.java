@@ -125,6 +125,8 @@ final class ParameterEncoder {
             @Nullable CompositeResolver compositeResolver) {
         if (parameter == null) {
             typeOids[i] = ParameterTyping.UNTYPED_NULL_OID;
+        } else if (parameter instanceof CodecParameter<?> explicit) {
+            resolveCodecSlot(explicit.codec(), explicit.value(), i, typeOids, slots, codecs);
         } else if (parameter instanceof TypedNull typedNull) {
             typeOids[i] = typedNull.typeOid();
         } else if (parameter instanceof TypedText typedText) {
@@ -255,7 +257,6 @@ final class ParameterEncoder {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private static void resolveWithCodec(
             CodecRegistry registry,
             CodecContext context,
@@ -264,15 +265,23 @@ final class ParameterEncoder {
             int[] typeOids,
             Object[] slots,
             Codec<Object>[] codecs) {
-        Codec<Object> codec = (Codec<Object>) registry.forType(parameter.getClass());
+        Codec<?> codec = registry.forType(parameter.getClass());
         if (codec != null) {
-            typeOids[i] = codec.primaryOid();
-            slots[i] = parameter;
-            codecs[i] = codec;
+            resolveCodecSlot(codec, parameter, i, typeOids, slots, codecs);
         } else {
             // No codec: send the value's text form and let the server infer the type.
             typeOids[i] = ParameterTyping.UNTYPED_NULL_OID;
             slots[i] = parameter.toString();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void resolveCodecSlot(
+            Codec<?> codec, @Nullable Object value, int index, int[] typeOids, Object[] slots, Codec<Object>[] codecs) {
+        typeOids[index] = codec.primaryOid();
+        if (value != null) {
+            slots[index] = value;
+            codecs[index] = (Codec<Object>) codec;
         }
     }
 

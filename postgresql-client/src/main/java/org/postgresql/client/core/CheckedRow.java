@@ -1,6 +1,7 @@
 package org.postgresql.client.core;
 
 import org.jspecify.annotations.Nullable;
+import org.postgresql.client.core.codec.Codec;
 
 /**
  * A {@link Row} that fails loudly when it is read after the cursor moved on (N7.3). A transient row
@@ -116,5 +117,10 @@ final class CheckedRow implements Row {
     @Override
     public <T> @Nullable T get(int columnIndex, Class<T> type) {
         return live().get(columnIndex, type);
+    }
+
+    @Override
+    public <T> @Nullable T decode(int columnIndex, Codec<T> codec) {
+        return live().decode(columnIndex, codec);
     }
 }

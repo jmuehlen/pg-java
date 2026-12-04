@@ -1,5 +1,15 @@
 # Follow-ups deferred by the milestone loop
 
+## Explicit per-value codecs -- real-server verification
+
+The native prototype verifies the two `char(1)` flag mappings, the prepared
+parameter OID check, and binary codec equivalence with protocol-level tests in
+`postgresql-client/src/test/java/org/postgresql/client/core/SimpleRowBinaryDecodeTest.java`
+and `ParameterEncoderTest.java` in the same package. Before proposing the PR,
+exercise the flag round trip on PostgreSQL with `-Pintegration-tests`, including
+ordinary, prepared, batch and pipelined execution. The prototype environment
+had no running PostgreSQL server or Docker executable.
+
 ## CancellationTimeoutIT is load-sensitive (2026-07-26)
 
 `clientQueryTimeoutCancelsQueryBlockedInPrime` failed once on the postgres:15

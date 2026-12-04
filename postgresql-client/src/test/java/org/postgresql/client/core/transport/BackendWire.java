@@ -130,13 +130,18 @@ public final class BackendWire {
 
     /** A RowDescription with text columns (typeOid text, format text). */
     public static byte[] rowDescription(String... columnNames) {
+        return rowDescription(Oids.TEXT, columnNames);
+    }
+
+    /** A RowDescription with columns of the given type in text format. */
+    public static byte[] rowDescription(int typeOid, String... columnNames) {
         PgWriteBuffer buf = new PgWriteBuffer();
         buf.writeShort(columnNames.length);
         for (String name : columnNames) {
             buf.writeCString(name);
             buf.writeInt(0); // table OID
             buf.writeShort(0); // attribute number
-            buf.writeInt(Oids.TEXT);
+            buf.writeInt(typeOid);
             buf.writeShort(-1); // typlen
             buf.writeInt(-1); // atttypmod
             buf.writeShort(ProtocolConstants.FORMAT_TEXT);

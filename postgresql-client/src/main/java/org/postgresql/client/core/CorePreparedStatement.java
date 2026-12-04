@@ -60,6 +60,19 @@ final class CorePreparedStatement implements PgPreparedStatement {
         return parameterTypeOids.clone();
     }
 
+    void checkExplicitCodecs(List<?> parameters) {
+        int index = 0;
+        for (Object parameter : parameters) {
+            if (index >= parameterTypeOids.length) {
+                return;
+            }
+            if (parameter instanceof CodecParameter<?> explicit) {
+                CodecParameter.requireOid(explicit.codec(), parameterTypeOids[index], "parameter", index + 1);
+            }
+            index++;
+        }
+    }
+
     /** The result column metadata (ResultSetMetaData), available before execution. */
     @Override
     public RowMetadata resultMetadata() {

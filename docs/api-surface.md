@@ -145,6 +145,7 @@ Marked `@Experimental`. Exported because the SPI is genuinely useful, not becaus
 | type | why not Stable |
 | --- | --- |
 | `Experimental` | the tier marker itself; its retention and target could still change |
+| `CodecParameter` | explicit parameter binding uses the experimental codec SPI |
 
 ## Changing this file
 

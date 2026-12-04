@@ -309,6 +309,17 @@ final class SimpleRow implements Row {
             return null;
         }
         Codec<?> codec = codecFor(metadata.columnTypeOid(columnIndex));
+        return decodeValue(columnIndex, codec, slice);
+    }
+
+    @Override
+    public <T> @Nullable T decode(int columnIndex, Codec<T> codec) {
+        ByteSlice slice = sliceOf(columnIndex - 1);
+        CodecParameter.requireOid(codec, metadata.columnTypeOid(columnIndex), "column", columnIndex);
+        return slice == null ? null : decodeValue(columnIndex, codec, slice);
+    }
+
+    private <T> T decodeValue(int columnIndex, Codec<T> codec, ByteSlice slice) {
         return codec.decode(slice, metadata.columnFormat(columnIndex), connection.codecContext());
     }
 
@@ -321,8 +332,7 @@ final class SimpleRow implements Row {
         // Decode through the column's own codec (resolved by type OID + wire format), then convert
         // to the requested Java type. Resolving by the requested type alone ignores the column's
         // actual type -- e.g. get(i, List.class) on a text[] column must not pick the bool[] codec.
-        Object value = codecFor(metadata.columnTypeOid(columnIndex))
-                .decode(slice, metadata.columnFormat(columnIndex), connection.codecContext());
+        Object value = decodeValue(columnIndex, codecFor(metadata.columnTypeOid(columnIndex)), slice);
         if (type.isInstance(value)) {
             return type.cast(value);
         }

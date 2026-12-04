@@ -72,6 +72,20 @@ class ParameterEncoderTest {
     }
 
     @Test
+    void explicitCodecMatchesRegistryBindIncludingBinaryFormat() {
+        var codec = registry.forType(Integer.class);
+        Encoded implicit = encode(42);
+        Encoded explicit = encode(CodecParameter.of(codec, 42));
+        assertArrayEquals(implicit.typeOids(), explicit.typeOids());
+        assertArrayEquals(implicit.parameterFormatCodes(), explicit.parameterFormatCodes());
+        assertArrayEquals(implicit.values()[0], explicit.values()[0]);
+
+        Encoded nullValue = encode(CodecParameter.of(codec, null));
+        assertArrayEquals(new int[] {Oids.INT4}, nullValue.typeOids());
+        assertNull(nullValue.values()[0]);
+    }
+
+    @Test
     void parameterlessEncodeReturnsSharedEmpty() {
         // A parameterless execute (e.g. SELECT 1) must not allocate: every empty encode returns the
         // one shared instance whose arrays are all empty.

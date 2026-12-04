@@ -698,6 +698,7 @@ final class CoreConnection implements PgConnection {
 
     /** Binds and runs a prepared statement without re-parsing it (ADR-0012). No timeout wrapping. */
     private PgResultStream executePreparedInternal(CorePreparedStatement statement, List<?> parameters, int fetchSize) {
+        statement.checkExplicitCodecs(parameters);
         return executePreparedInternal(statement, encodeDeferred(parameters), fetchSize);
     }
 

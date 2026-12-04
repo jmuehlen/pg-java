@@ -1,6 +1,7 @@
 package org.postgresql.client.core;
 
 import org.jspecify.annotations.Nullable;
+import org.postgresql.client.core.codec.Codec;
 
 /**
  * A single result row, accessed by 1-based column index or by column name.
@@ -65,4 +66,14 @@ public interface Row {
 
     /** The column value coerced to {@code type}. */
     <T> @Nullable T get(int columnIndex, Class<T> type);
+
+    /**
+     * Decodes a 1-based column with an explicit codec using its actual wire format.
+     * The codec must declare the column's PostgreSQL type OID. SQL NULL returns null.
+     *
+     * @throws UnsupportedOperationException if the row cannot provide the original column data
+     */
+    default <T> @Nullable T decode(int columnIndex, Codec<T> codec) {
+        throw new UnsupportedOperationException("this row does not support explicit decoding");
+    }
 }

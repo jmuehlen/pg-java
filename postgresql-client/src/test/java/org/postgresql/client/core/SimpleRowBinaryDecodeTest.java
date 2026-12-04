@@ -7,10 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.postgresql.client.core.auth.TrustAuthenticator;
+import org.postgresql.client.core.codec.Codec;
+import org.postgresql.client.core.codec.CodecContext;
 import org.postgresql.client.core.internal.StartupOrchestrator;
 import org.postgresql.client.core.internal.StartupResult;
 import org.postgresql.client.core.internal.WireChannel;
@@ -19,12 +22,91 @@ import org.postgresql.client.core.transport.MockServer;
 import org.postgresql.client.protocol.MessageType;
 import org.postgresql.client.protocol.Oids;
 import org.postgresql.client.protocol.ProtocolConstants;
+import org.postgresql.client.protocol.buffer.ByteSlice;
+import org.postgresql.client.protocol.buffer.PgReadBuffer;
 
 /**
  * End-to-end (via the mock server) proof that the prepared path requests binary for stable scalars
  * and decodes a binary column correctly through getObject, getInt, and getString (N3.2). No Docker.
  */
 class SimpleRowBinaryDecodeTest {
+
+    private record FlagCodec(String trueValue) implements Codec<Boolean> {
+        @Override
+        public Class<Boolean> javaType() {
+            return Boolean.class;
+        }
+
+        @Override
+        public int[] oids() {
+            return new int[] {Oids.BPCHAR};
+        }
+
+        @Override
+        public Boolean decode(ByteSlice value, int formatCode, CodecContext context) {
+            assertEquals(ProtocolConstants.FORMAT_TEXT, formatCode);
+            String flag = context.decode(value.array(), value.offset(), value.length());
+            if (trueValue.equals(flag)) {
+                return true;
+            }
+            if ("N".equals(flag)) {
+                return false;
+            }
+            throw new IllegalArgumentException("unexpected flag " + flag);
+        }
+
+        @Override
+        public byte[] encodeText(Boolean value, CodecContext context) {
+            return (value ? trueValue : "N").getBytes(StandardCharsets.US_ASCII);
+        }
+    }
+
+    @Test
+    void preparedStatementUsesExplicitFlagCodecsPerPosition() {
+        AtomicInteger syncs = new AtomicInteger();
+        MockServer server = new MockServer().onMessage((s, frame) -> {
+            if (frame.type() == MessageType.Frontend.BIND) {
+                PgReadBuffer bind = new PgReadBuffer(frame.payload());
+                bind.readCString();
+                bind.readCString();
+                assertEquals(0, bind.readShort());
+                assertEquals(2, bind.readShort());
+                assertEquals(1, bind.readInt());
+                assertEquals((byte) 'J', bind.readByte());
+                assertEquals(1, bind.readInt());
+                assertEquals((byte) 'Y', bind.readByte());
+            } else if (frame.type() == MessageType.Frontend.SYNC && syncs.getAndIncrement() == 0) {
+                s.send(
+                        BackendWire.parseComplete(),
+                        BackendWire.parameterDescription(Oids.BPCHAR, Oids.BPCHAR),
+                        BackendWire.rowDescription(Oids.BPCHAR, "newsletter_de", "newsletter_en"),
+                        BackendWire.readyForQuery('I'));
+            } else if (frame.type() == MessageType.Frontend.SYNC) {
+                s.send(
+                        BackendWire.bindComplete(),
+                        BackendWire.dataRow("J", "Y"),
+                        BackendWire.commandComplete("SELECT 1"),
+                        BackendWire.readyForQuery('I'));
+            }
+        });
+        FlagCodec german = new FlagCodec("J");
+        FlagCodec english = new FlagCodec("Y");
+        try (CoreConnection conn = connect(server)) {
+            PgPreparedStatement statement = conn.prepare("select $1::char(1), $2::char(1)");
+            var wrong = CodecParameter.of(conn.codecs().forType(Integer.class), 1);
+            var germanParam = CodecParameter.of(german, true);
+            var englishParam = CodecParameter.of(english, true);
+            assertThrows(PgException.class, () -> statement.execute(List.of(wrong, englishParam)));
+            try (PgResultStream rs = statement.execute(List.of(germanParam, englishParam))) {
+                assertTrue(rs.next());
+                Row row = rs.currentRow();
+                assertTrue(row.decode(1, german));
+                assertTrue(row.decode(2, english));
+                assertEquals("J", row.getObject(1));
+                assertThrows(IllegalArgumentException.class, () -> row.decode(1, english));
+            }
+        }
+    }
 
     private static PgConnectionConfig config() {
         return PgConnectionConfig.builder()
@@ -192,6 +274,9 @@ class SimpleRowBinaryDecodeTest {
                         ProtocolConstants.FORMAT_BINARY, rs.metadata().column(1).format());
                 Row row = rs.currentRow();
                 assertEquals(42, row.getObject(1)); // getObject binary path
+                assertEquals(row.getObject(1), row.decode(1, conn.codecs().forType(Integer.class)));
+                assertThrows(
+                        PgException.class, () -> row.decode(1, conn.codecs().forType(Long.class)));
                 assertEquals(42, row.getInt(1)); // getInt reads the binary int4 directly (task 14)
                 assertEquals("42", row.getString(1)); // getString binary branch stringifies the value
             }
@@ -350,6 +435,7 @@ class SimpleRowBinaryDecodeTest {
                 assertTrue(rs.next());
                 Row row = rs.currentRow();
                 assertNull(row.getObject(1));
+                assertNull(row.decode(1, conn.codecs().forType(Integer.class)));
                 assertNull(row.getInt(1));
                 assertNull(row.getString(1));
             }

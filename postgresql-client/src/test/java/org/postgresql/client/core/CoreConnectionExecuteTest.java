@@ -2,22 +2,31 @@ package org.postgresql.client.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.client.core.auth.TrustAuthenticator;
+import org.postgresql.client.core.codec.Codecs;
 import org.postgresql.client.core.internal.StartupOrchestrator;
 import org.postgresql.client.core.internal.StartupResult;
 import org.postgresql.client.core.internal.WireChannel;
 import org.postgresql.client.core.transport.BackendWire;
 import org.postgresql.client.core.transport.MockServer;
+import org.postgresql.client.protocol.MessageType;
+import org.postgresql.client.protocol.Oids;
+import org.postgresql.client.protocol.buffer.PgReadBuffer;
 
 class CoreConnectionExecuteTest {
 
@@ -42,6 +51,52 @@ class CoreConnectionExecuteTest {
                         channel, config, HostAndPort.of("h"), TrustAuthenticator.INSTANCE, PgConnectionListener.NO_OP)
                 .run();
         return new CoreConnection(channel, config, startup, HostAndPort.of("h"), PgConnectionListener.NO_OP);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void poolResetRetainsExplicitCodecOverride(boolean failedTransaction) {
+        List<String> queries = new ArrayList<>();
+        MockServer server = new MockServer().onMessage((s, frame) -> {
+            if (frame.type() != MessageType.Frontend.QUERY) {
+                return;
+            }
+            String sql = new PgReadBuffer(frame.payload()).readCString();
+            queries.add(sql);
+            switch (sql) {
+                case "BEGIN" -> s.send(BackendWire.commandComplete("BEGIN"), BackendWire.readyForQuery('T'));
+                case "SELECT 1 / 0" ->
+                    s.send(
+                            BackendWire.errorResponse("ERROR", "22012", "division by zero"),
+                            BackendWire.readyForQuery('E'));
+                case "ROLLBACK", "DISCARD ALL" ->
+                    s.send(BackendWire.commandComplete(sql), BackendWire.readyForQuery('I'));
+                default -> throw new AssertionError("unexpected query: " + sql);
+            }
+        });
+        var override = Codecs.defaultRegistry().forType(Integer.class);
+        try (CoreConnection connection = connect(server)) {
+            var baseline = connection.codecs().forType(Integer.class);
+            assertNotSame(baseline, override);
+            assertSame(baseline, connection.codecs().forOid(Oids.INT4));
+            connection.registerCodecOverriding(override);
+            if (failedTransaction) {
+                connection.begin();
+                assertThrows(PgDataException.class, () -> connection.execute("SELECT 1 / 0"));
+                assertEquals('E', connection.transactionStatusCode());
+            }
+
+            connection.reset();
+
+            assertEquals(
+                    failedTransaction
+                            ? List.of("BEGIN", "SELECT 1 / 0", "ROLLBACK", "DISCARD ALL")
+                            : List.of("DISCARD ALL"),
+                    queries);
+            assertEquals('I', connection.transactionStatusCode());
+            assertSame(override, connection.codecs().forType(Integer.class));
+            assertSame(override, connection.codecs().forOid(Oids.INT4));
+        }
     }
 
     @Test
